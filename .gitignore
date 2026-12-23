@@ -1,0 +1,6 @@
+.venv/
+.idea/
+__pycache__/
+old_version/
+report.txt
+DATA/yara-rules-core.yar
