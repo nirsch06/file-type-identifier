@@ -32,6 +32,9 @@ IN_REPORT = ["MALICIOUS", "MISMATCH", "ERROR"]                             # res
 # shortcut: only the first 20 MB of a file are checked, make it bigger to check huge files fully
 MAX_BYTES = 20 * 1024 * 1024
 
+# Real Windows programs with extensions that are not in the signature database
+PROGRAM_EXTENSIONS = [".mui", ".pyd", ".efi", ".node", ".tsp", ".ime", ".winmd", ".tlb", ".rll"]
+
 
 # ==================== Part 1: FileChecker ====================
 
@@ -100,15 +103,16 @@ class FileChecker:
         if malware:
             return "MALICIOUS", malware
 
-        if extension not in self.signature_map:
-            return "UNKNOWN", ""
-
-        rules = self.signature_map[extension]
+        rules = self.signature_map.get(extension, [])
 
         if self.has_signature(data, rules):
             return "MATCH", ""
 
-        if None in rules:
+        # A program with another extension is always suspicious, even if we don't know the extension
+        if extension and extension not in PROGRAM_EXTENSIONS and self.is_program(data):
+            return "MISMATCH", "really: Windows program"
+
+        if not rules or None in rules:
             return "UNKNOWN", ""
 
         return "MISMATCH", "really: " + self.find_real_type(data)
@@ -132,6 +136,12 @@ class FileChecker:
                     return True
 
         return False
+
+    # Checks if the data is a Windows program: "MZ" at the start, and "PE" where byte 60 points to.
+    def is_program(self, data):
+        pe_position = int.from_bytes(data[60:64], "little")
+
+        return data.startswith(b"MZ") and data.startswith(b"PE\0\0", pe_position)
 
     # Finds what the file really is.
     def find_real_type(self, data):
@@ -197,16 +207,21 @@ def start_scan():
     stop_button.config(state="normal")
     output.delete("1.0", "end")
 
-    scan_files(path)
+    try:
+        scan_files(path)
 
-    if scanning:
-        output.insert("end", "\nDone. The full list is in report.txt\n")
-    else:
-        output.insert("end", "\nStopped. The files checked so far are in report.txt\n")
+        if scanning:
+            output.insert("end", "\nDone. The full list is in report.txt\n")
+        else:
+            output.insert("end", "\nStopped. The files checked so far are in report.txt\n")
 
-    scanning = False
-    scan_button.config(state="normal")
-    stop_button.config(state="disabled")
+    except OSError as error:
+        status.config(text=f"Couldn't save the report: {error}")
+
+    finally:
+        scanning = False
+        scan_button.config(state="normal")
+        stop_button.config(state="disabled")
 
 
 # Runs when you press "Stop". The scan stops before the next file.
@@ -257,34 +272,35 @@ def show_counts(counts):
 
 # ==================== Start the program ====================
 
-checker = FileChecker()
-scanning = False  # True while a scan is running
+if __name__ == "__main__":
+    checker = FileChecker()
+    scanning = False  # True while a scan is running
 
-window = tk.Tk()
-window.title("File Type Identifier")
-window.protocol("WM_DELETE_WINDOW", lambda: os._exit(0))  # closing also stops a running scan
+    window = tk.Tk()
+    window.title("File Type Identifier")
+    window.protocol("WM_DELETE_WINDOW", lambda: os._exit(0))  # closing also stops a running scan
 
-path_box = tk.Entry(window, width=100)
-path_box.bind("<Return>", lambda event: scan_button.invoke())  # Enter works like Scan
-path_box.pack(padx=10, pady=10)
+    path_box = tk.Entry(window, width=100)
+    path_box.bind("<Return>", lambda event: scan_button.invoke())  # Enter works like Scan
+    path_box.pack(padx=10, pady=10)
 
-file_button = tk.Button(window, text="Choose file", command=choose_file)
-file_button.pack()
+    file_button = tk.Button(window, text="Choose file", command=choose_file)
+    file_button.pack()
 
-folder_button = tk.Button(window, text="Choose folder", command=choose_folder)
-folder_button.pack()
+    folder_button = tk.Button(window, text="Choose folder", command=choose_folder)
+    folder_button.pack()
 
-scan_button = tk.Button(window, text="Scan", command=start_scan)
-scan_button.pack()
+    scan_button = tk.Button(window, text="Scan", command=start_scan)
+    scan_button.pack()
 
-stop_button = tk.Button(window, text="Stop", command=stop_scan, state="disabled")
-stop_button.pack()
+    stop_button = tk.Button(window, text="Stop", command=stop_scan, state="disabled")
+    stop_button.pack()
 
-status = tk.Label(window, text="Write a path or choose one, then press Scan")
-status.pack(pady=10)
+    status = tk.Label(window, text="Write a path or choose one, then press Scan")
+    status.pack(pady=10)
 
-output = tk.Text(window)
-output.tag_config("MALICIOUS", foreground="red")
-output.pack(fill="both", expand=True)
+    output = tk.Text(window)
+    output.tag_config("MALICIOUS", foreground="red")
+    output.pack(fill="both", expand=True)
 
-window.mainloop()
+    window.mainloop()
